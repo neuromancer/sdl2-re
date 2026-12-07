@@ -1,0 +1,142 @@
+import { Button, CheckBox, ComboBox, LineEdit, Palette, TabWidget, VerticalBox } from "std-widgets.slint";
+import { ControlsView, InputBinding, InputRow, PadDevice } from "controls.slint";
+import { CalibrationView, StickView, CalibrationStep, CalibrationMessage } from "calibration.slint";
+export { InputBinding, InputRow, PadDevice, StickView, CalibrationStep, CalibrationMessage }
+
+export component LauncherWindow inherits Window {
+    in property <string> game-title;
+    title: root.game-title;
+    preferred-width: 860px;
+    preferred-height: 660px;
+    in-out property <string> directory;
+    in property <[string]> option-labels;
+    in property <[bool]> option-values;
+    callback option-changed(int, bool);
+    callback browse();
+    callback launch();
+    callback cancel();
+    in property <string> error-message;
+
+    in property <bool> apple-keys;
+    in property <[InputRow]> rows;
+    in property <[[InputBinding]]> bindings;
+    in property <[string]> axes;
+    in property <[int]> pad-codes;
+    in-out property <int> source;
+    in-out property <int> slot;
+    in property <PadDevice> device;
+    in property <[string]> devices;
+    in property <[bool]> held;
+    in property <[float]> values;
+    in property <[int]> kinds;
+    callback binding-changed(int, int, InputBinding);
+    callback binding-removed(int, int);
+    callback bindings-reset();
+    callback pad-changed(int, int);
+    callback pad-reset();
+    callback pad-pressed(int);
+    pad-pressed(control) => { if tabs.current-index == 2 && !root.calibrating { pad.press-control(control); } }
+    in-out property <bool> calibrating;
+    out property <bool> device-visible: tabs.current-index == 2 || root.calibrating;
+    in property <StickView> stick;
+    in property <CalibrationStep> step;
+    in property <CalibrationMessage> message;
+    in property <bool> calibrated;
+    in-out property <float> dead-zone;
+    callback calibrate();
+    callback record();
+    callback calibration-cancel();
+    callback calibration-reset();
+
+    VerticalBox {
+        visible: !root.calibrating;
+        padding: 14px;
+        spacing: 10px;
+        tabs := TabWidget {
+            Tab {
+                title: @tr("Game");
+                VerticalBox {
+                    alignment: start;
+                    padding: 14px;
+                    Text { text: @tr("Game data directory"); color: Palette.foreground; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        LineEdit { text <=> root.directory; placeholder-text: @tr("Detect automatically"); }
+                        Button { text: @tr("Browse…"); clicked => { root.browse(); } }
+                    }
+                    for label[index] in root.option-labels: CheckBox {
+                        text: label;
+                        checked: root.option-values[index];
+                        toggled => { root.option-changed(index, self.checked); }
+                    }
+                }
+            }
+            Tab {
+                title: @tr("Keyboard and mouse");
+                ControlsView {
+                    page: 1;
+                    apple-keys: root.apple-keys;
+                    keyboard-rows: root.rows;
+                    keyboard-bindings: root.bindings;
+                    binding-changed(row, slot, binding) => { root.binding-changed(row, slot, binding); }
+                    binding-removed(row, slot) => { root.binding-removed(row, slot); }
+                    bindings-reset => { root.bindings-reset(); }
+                }
+            }
+            Tab {
+                title: @tr("Controller");
+                VerticalBox {
+                    HorizontalLayout {
+                        spacing: 8px;
+                        ComboBox {
+                            model: [@tr("Automatic"), @tr("Gamepad"), "Steam Deck", @tr("Joystick"), "Steam Controller"];
+                            current-index <=> root.source;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        Button { text: @tr("Calibrate…"); clicked => { root.calibrating = true; } }
+                    }
+                    pad := ControlsView {
+                        page: 0;
+                        axes: root.axes;
+                        keyboard-rows: root.rows;
+                        keyboard-bindings: root.bindings;
+                        joystick-source: root.source;
+                        pad-slot <=> root.slot;
+                        pad-codes: root.pad-codes;
+                        pad-device: root.device;
+                        pad-devices: root.devices;
+                        pad-held: root.held;
+                        pad-axis-values: root.values;
+                        pad-axis-kinds: root.kinds;
+                        pad-code-changed(control, code) => { root.pad-changed(control, code); }
+                        pad-reset => { root.pad-reset(); }
+                    }
+                }
+            }
+        }
+        Text { text: root.error-message; color: Palette.foreground; wrap: word-wrap; visible: root.error-message != ""; }
+        HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: end;
+            spacing: 8px;
+            Button { text: @tr("Cancel"); clicked => { root.cancel(); } }
+            Button { text: @tr("Start game"); primary: true; clicked => { root.launch(); } }
+        }
+    }
+
+    if root.calibrating: CalibrationView {
+        device-names: root.devices;
+        device-index <=> root.slot;
+        connected: root.device.connected;
+        view: root.stick;
+        step: root.step;
+        message: root.message;
+        calibrated: root.calibrated;
+        dead-zone <=> root.dead-zone;
+        back-requested => { root.calibration-cancel(); root.calibrating = false; }
+        calibrate => { root.calibrate(); }
+        record => { root.record(); }
+        cancel => { root.calibration-cancel(); }
+        reset => { root.calibration-reset(); }
+    }
+}

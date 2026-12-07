@@ -1,0 +1,53 @@
+# The same static winit/software-renderer configuration as wc1-re's launcher.
+include(FetchContent)
+set(BUILD_SHARED_LIBS OFF)
+set(SLINT_FEATURE_BACKEND_QT OFF)
+set(SLINT_FEATURE_BACKEND_WINIT ON)
+set(SLINT_FEATURE_RENDERER_SKIA OFF)
+set(SLINT_FEATURE_ACCESSIBILITY OFF)
+set(SLINT_FEATURE_INTERPRETER OFF)
+set(SLINT_FEATURE_RENDERER_FEMTOVG OFF)
+set(SLINT_FEATURE_RENDERER_SOFTWARE ON)
+set(SLINT_FEATURE_TESTING OFF)
+set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
+set(NFD_BUILD_TESTS OFF)
+set(NFD_BUILD_SDL2_TESTS OFF)
+set(NFD_INSTALL OFF)
+if(UNIX AND NOT APPLE)
+    set(NFD_PORTAL ON)
+endif()
+FetchContent_Declare(Slint
+    GIT_REPOSITORY https://github.com/slint-ui/slint.git
+    GIT_TAG v1.18.1
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR api/cpp)
+FetchContent_MakeAvailable(Slint)
+if(TARGET slint-compiler)
+    corrosion_set_env_vars(slint-compiler MAKEFLAGS=)
+endif()
+FetchContent_Declare(nfd
+    GIT_REPOSITORY https://github.com/btzy/nativefiledialog-extended.git
+    GIT_TAG v1.3.0
+    GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(nfd)
+
+add_library(sdl2-re-launcher STATIC launcher.cpp)
+target_link_libraries(sdl2-re-launcher PUBLIC sdl2-re-input PRIVATE Slint::Slint nfd::nfd)
+set_property(TARGET sdl2-re-launcher PROPERTY SLINT_EMBED_RESOURCES embed-files)
+slint_target_sources(sdl2-re-launcher launcher.slint)
+if(WIN32)
+    if(MSVC)
+        target_compile_options(sdl2-re-launcher PRIVATE "/FI${CMAKE_CURRENT_SOURCE_DIR}/slint_static.h")
+    else()
+        target_compile_options(sdl2-re-launcher PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/slint_static.h")
+    endif()
+    target_link_libraries(sdl2-re-launcher PRIVATE imm32 ole32 shell32 uuid uxtheme)
+elseif(APPLE)
+    foreach(framework AppKit Carbon CoreFoundation CoreGraphics CoreServices CoreText CoreVideo Foundation IOKit QuartzCore)
+        find_library(${framework}_FRAMEWORK ${framework} REQUIRED)
+        target_link_libraries(sdl2-re-launcher PRIVATE "${${framework}_FRAMEWORK}")
+    endforeach()
+else()
+    find_package(Fontconfig REQUIRED)
+    target_link_libraries(sdl2-re-launcher PRIVATE Fontconfig::Fontconfig)
+endif()
