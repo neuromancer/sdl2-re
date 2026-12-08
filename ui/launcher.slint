@@ -163,6 +163,7 @@ export component LauncherWindow inherits Window {
         step: root.step;
         message: root.message;
         calibrated: root.calibrated;
+        maximum-dead-zone: 33;
         dead-zone <=> root.dead-zone;
         back-requested => { root.calibration-cancel(); root.calibrating = false; }
         calibrate => { root.calibrate(); }

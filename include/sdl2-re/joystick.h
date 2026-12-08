@@ -2,6 +2,7 @@
 #define SDL2_RE_JOYSTICK_H
 
 #include "axes.h"
+#include "devices.h"
 #include "pad_controls.h"
 
 #include <SDL.h>
@@ -13,9 +14,19 @@
 
 namespace sdl2re {
 
+struct JoystickInfo {
+    int index;
+    SDL_JoystickID instanceId;
+    std::string name, guid, path;
+    bool uniqueGuid;
+};
+
+// Snapshot the current device list while SDL's joystick subsystem is running.
+std::vector<JoystickInfo> listJoysticks();
+
 struct JoystickPosition {
     bool connected = false;
-    // The game's positions, 0 to 65535.
+    // Both axes are normalized to 0..65535.
     int x = 0;
     int y = 0;
     bool button = false;
@@ -48,7 +59,7 @@ struct PadSnapshot {
 // The first two SDL joysticks, shared by the game and the launcher.
 class JoystickReader {
 public:
-    JoystickReader() = default;
+    JoystickReader();
     JoystickReader(const JoystickReader &) = delete;
     JoystickReader &operator=(const JoystickReader &) = delete;
     ~JoystickReader();
@@ -56,6 +67,8 @@ public:
     // Starts SDL's joystick support; on failure SDL_GetError() says why.
     bool start();
     void stop();
+    // Put the chosen instance in the first slot; -1 restores both automatic slots.
+    void prefer(SDL_JoystickID instance);
     // Read numbered inputs even when SDL also has a gamepad mapping.
     void use_raw(bool raw);
     // Reads the devices, opening new ones and closing those unplugged.
@@ -67,18 +80,12 @@ public:
     PadSnapshot snapshot(int slot, int source = SDL_PAD_SOURCE_AUTO) const;
 
 private:
-    struct Device {
-        SDL_GameController *controller = nullptr;
-        SDL_Joystick *joystick = nullptr;
-        SDL_JoystickID instance = -1;
-        JoystickDescription description;
-    };
-
-    static void close(Device &device);
-
-    std::array<Device, 2> devices {};
+    void closeDevices();
+    std::array<SdlJoystickDevice, 2> devices{};
+    SdlJoystickSlots slots{};
+    SdlJoystickSelection selection{};
+    std::array<JoystickDescription, 2> descriptions{};
     bool active = false;
-    bool raw = false;
 };
 
 } // namespace sdl2re

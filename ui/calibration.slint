@@ -1,16 +1,14 @@
 import { Button, ComboBox, Palette, Slider, VerticalBox } from "std-widgets.slint";
 
-// CalibrateJoystickInteractive's (0x4102b0) three positions.
 export enum CalibrationStep { idle, upper-left, lower-right, centre }
 
 export enum CalibrationMessage { none, saved, removed, failed, cannot-save, cannot-remove, unavailable }
 
-// The stick and its calibration in the game's positions, 0 to 65535 on each
-// axis.
+// Position and calibration in unsigned 16-bit coordinates.
 export struct StickView {
     x: int,
     y: int,
-    // The bounds ReadCalibratedJoystick clamps positions to.
+    // Recorded travel limits.
     left: int,
     right: int,
     top: int,
@@ -22,7 +20,7 @@ export struct StickView {
     zone-right: int,
     zone-top: int,
     zone-bottom: int,
-    // What the game reads: -9 to 9 on each axis.
+    // Axis readings after applying calibration.
     step-x: int,
     step-y: int,
 }
@@ -43,21 +41,25 @@ export component CalibrationView inherits Rectangle {
     // Back to the launcher's settings.
     callback back-requested();
 
-    // Joysticks 1 and 2 as the game numbers them; "" for a free slot.
+    // An empty name marks a free slot.
     in property <[string]> device-names: ["", ""];
     in-out property <int> device-index;
     in property <bool> connected;
     in property <StickView> view: {
-        x: 32768, y: 32768, left: 16, right: 65518, top: 16, bottom: 65518,
-        centre-x: 32767, centre-y: 32767, zone-left: 25489, zone-right: 40045,
-        zone-top: 25489, zone-bottom: 40045, step-x: 0, step-y: 0
+        x: 32768, y: 32768, left: 0, right: 65535, top: 0, bottom: 65535,
+        centre-x: 32768, centre-y: 32768, zone-left: 32768, zone-right: 32768,
+        zone-top: 32768, zone-bottom: 32768, step-x: 0, step-y: 0
     };
     in property <CalibrationStep> step;
     // The chosen joystick has a stored calibration.
     in property <bool> calibrated;
     in property <CalibrationMessage> message;
     in property <string> message-detail;
-    in-out property <float> dead-zone: 22;
+    in property <string> saved-message: @tr("Calibration recorded.");
+    in property <string> position-label: @tr("X {} · Y {}", root.view.step-x, root.view.step-y);
+    in property <string> dead-zone-label: DeadZoneText.describe(Math.round(root.dead-zone));
+    in property <float> maximum-dead-zone: 100;
+    in-out property <float> dead-zone;
 
     out property <[string]> device-choices: [
         @tr("Joystick 1: {}", root.device-names[0] == "" ? @tr("not connected") : root.device-names[0]),
@@ -85,7 +87,7 @@ export component CalibrationView inherits Rectangle {
 
     pure function message-text() -> string {
         if root.message == CalibrationMessage.saved {
-            return @tr("Calibration recorded.");
+            return root.saved-message;
         }
         if root.message == CalibrationMessage.removed {
             return @tr("Calibration removed: the game uses the joystick's full range.");
@@ -220,7 +222,7 @@ export component CalibrationView inherits Rectangle {
                 }
 
                 if root.connected: Text {
-                    text: @tr("The game reads X {} and Y {}, from −9 to 9.", root.view.step-x, root.view.step-y);
+                    text: root.position-label;
                     wrap: word-wrap;
                     color: Palette.foreground;
                 }
@@ -255,7 +257,7 @@ export component CalibrationView inherits Rectangle {
             Slider {
                 horizontal-stretch: 1;
                 minimum: 0;
-                maximum: 33;
+                maximum: root.maximum-dead-zone;
                 value <=> root.dead-zone;
                 changed(value) => {
                     self.value = Math.round(value);
@@ -264,7 +266,7 @@ export component CalibrationView inherits Rectangle {
 
             Text {
                 min-width: 110px;
-                text: DeadZoneText.describe(Math.round(root.dead-zone));
+                text: root.dead-zone-label;
                 vertical-alignment: center;
                 color: Palette.foreground;
             }

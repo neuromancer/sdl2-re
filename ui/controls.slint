@@ -369,6 +369,7 @@ export struct InputRow {
     hint: string,
     fixed: bool,
     mouse-only: bool,
+    keyboard-only: bool,
     limit: int,
     bindings: [InputBinding],
 }
@@ -420,19 +421,20 @@ export component ControlsView inherits Rectangle {
             : 360px)
         : 300px;
 
-    // Auto, gamepad, Steam Deck, raw joystick or Steam Controller artwork.
     in property <int> joystick-source;
-    property <bool> deck-view: root.joystick-source == 2;
-    property <bool> controller-view: root.joystick-source == 4;
+    in property <bool> deck-view: root.joystick-source == 2;
+    in property <bool> controller-view: root.joystick-source == 4;
+    in property <bool> editable: true;
     in property <[string]> axes;
-    // Buttons select an action row. Axes use -10 - 2*index, minus one to reverse.
-
+    // Extra button functions use -2 through -9. Trigger choices start at -10 and decrease.
+    in property <[string]> button-choices;
+    in property <[string]> trigger-choices;
     in property <[int]> pad-codes;
     // The joystick shown, read live while the tab shows: a mapped game
     // controller is drawn as one, and any other lists its buttons, hats and
-    // axes by number, as the SDL control table binds them. Each control
+    // axes by number, as pad_controls.h numbers them. Each control
     // held now in that numbering, and a raw joystick's axes, -1 to 1, with
-    // what each is (AxisKind in launcher_axes.h, 0 when unknown).
+    // what each is (AxisKind in axes.h, 0 when unknown).
     in property <PadDevice> pad-device;
     in property <[bool]> pad-held;
     in property <[float]> pad-axis-values;
@@ -442,7 +444,7 @@ export component ControlsView inherits Rectangle {
     in property <[string]> pad-devices;
     in-out property <int> pad-slot;
     callback pad-slot-chosen(int);
-    property <bool> raw-view: root.joystick-source != 0
+    out property <bool> raw-view: root.editable && root.joystick-source != 0
         ? root.joystick-source == 3 : root.pad-device.connected && !root.pad-device.mapped;
     // The raw joystick's buttons, numbered down two columns, or three past
     // sixteen.
@@ -465,8 +467,9 @@ export component ControlsView inherits Rectangle {
     // 0 shows the game controller, 1 the keyboard and mouse.
     in property <int> page;
     in property <bool> apple-keys;
+
     in property <[InputRow]> keyboard-rows;
-    in property <[[InputBinding]]> keyboard-bindings;
+    in-out property <[[InputBinding]]> keyboard-bindings;
     // Replace a row's binding, or add one when slot is the row's binding count.
     callback binding-changed(row: int, slot: int, binding: InputBinding);
     callback binding-removed(row: int, slot: int);
@@ -484,9 +487,6 @@ export component ControlsView inherits Rectangle {
 
     // Names a keyboard or mouse input for the table.
     pure function input-label(input: string) -> string {
-        if input == "left-shift" { return @tr("Left Shift"); }
-        if input == "keypad-plus" { return @tr("Keypad +"); }
-        if input == "keypad-minus" { return @tr("Keypad −"); }
         if input == "up" { return "↑"; }
         if input == "down" { return "↓"; }
         if input == "left" { return "←"; }
@@ -512,6 +512,10 @@ export component ControlsView inherits Rectangle {
         if input == "pause" { return @tr("Pause"); }
         if input == "print-screen" { return @tr("Print Screen"); }
         if input == "menu" { return @tr("Menu"); }
+        if input == "left-shift" { return @tr("Left Shift"); }
+        if input == "keypad-plus" { return @tr("Keypad +"); }
+        if input == "keypad-minus" { return @tr("Keypad −"); }
+        if input == "keypad-5" { return @tr("Keypad 5"); }
         if input == "-" { return "−"; }
         if input == "mouse-move" { return @tr("Mouse movement"); }
         if input == "mouse-left" { return @tr("Left mouse button"); }
@@ -612,7 +616,7 @@ export component ControlsView inherits Rectangle {
     // Where the table's binding column starts.
     property <length> input-column: max(240px, min(380px, area.width * 0.46));
     // How far the table is scrolled (negative, as the list's viewport-y). It
-    // outlasts switching pages, and starts over for another game.
+    // outlasts switching pages.
     in-out property <length> table-scroll;
 
     // SC Controller's x360.svg is 446x345; its hidden AREA_* rectangles give
@@ -629,7 +633,7 @@ export component ControlsView inherits Rectangle {
     // height left; both columns hold 272px of boxes, or 294px with the Custom
     // mode's row for each of a stick's axes.
     property <length> column-y: root.pad-y - 16px;
-    property <length> column-height: 294px;
+    property <length> column-height: root.editable ? 294px : 272px;
     property <length> box-gap: max(4px, min(44px, (area.height - root.column-y - root.column-height) / 3));
     property <length> centre-box-width: max(110px, min(150px, 223px * root.scale - 10px));
     property <brush> ink: Palette.foreground.with-alpha(0.55);
@@ -642,8 +646,8 @@ export component ControlsView inherits Rectangle {
         return root.pad-y + drawing-y * 1px * root.scale;
     }
 
-    // Indices shared with the SDL device reader.
-    pure function control-index(control: PadControl) -> int {
+    // Control numbers from pad_controls.h.
+    public pure function control-index(control: PadControl) -> int {
         if control == PadControl.a { return 0; }
         if control == PadControl.b { return 1; }
         if control == PadControl.x { return 2; }
@@ -667,30 +671,43 @@ export component ControlsView inherits Rectangle {
         return -1;
     }
 
-    // An axis function in the chooser: a stick's, or for a trigger, which
-    // way pressing it turns or changes speed.
-    pure function axis-choice-label(code: int) -> string {
-        return root.axes[Math.floor((-10 - code) / 2)];
+    // The diagram control for a mapped SDL input in pad_controls.h order.
+    public pure function gamepad-control(index: int) -> PadControl {
+        return [
+            PadControl.a, PadControl.b, PadControl.x, PadControl.y,
+            PadControl.left-shoulder, PadControl.right-shoulder, PadControl.left-trigger, PadControl.right-trigger,
+            PadControl.back, PadControl.start, PadControl.left-stick-click, PadControl.right-stick-click,
+            PadControl.dpad-up, PadControl.dpad-down, PadControl.dpad-left, PadControl.dpad-right,
+            PadControl.left-stick-x, PadControl.left-stick-y, PadControl.right-stick-x, PadControl.right-stick-y
+        ][index];
     }
-    pure function axis-base(code: int) -> int {
+
+    // An axis function's code without its reversal.
+    public pure function axis-base(code: int) -> int {
         return code + Math.mod(-10 - code, 2);
     }
 
-    pure function code-reversed(code: int) -> bool {
+    public pure function code-reversed(code: int) -> bool {
         return code <= -10 && code != root.axis-base(code);
     }
 
-    // A Custom binding as the boxes show it.
-    pure function code-label(code: int, control: int) -> string {
-        if code >= 0 { return root.keyboard-rows[code].action.to-lowercase(); }
-        if code > -10 { return ""; }
-        return root.code-reversed(code)
-            ? @tr("{}, reversed", root.axis-choice-label(code))
-            : root.axis-choice-label(code);
+    pure callback code-label(code: int, control: int) -> string;
+    code-label(code, control) => {
+        if code >= 0 {
+            return code < root.keyboard-rows.length ? root.keyboard-rows[code].action.to-lowercase() : "";
+        }
+        if code == -1 { return ""; }
+        if code > -10 {
+            return -2 - code < root.button-choices.length ? root.button-choices[-2 - code] : "";
+        }
+        if (control == 6 || control == 7) && root.trigger-choices.length > 0 {
+            return -10 - code < root.trigger-choices.length ? root.trigger-choices[-10 - code] : "";
+        }
+        if Math.floor((-10 - code) / 2) >= root.axes.length { return ""; }
+        return root.code-reversed(code) ? @tr("{}, reversed", root.axes[Math.floor((-10 - code) / 2)])
+            : root.axes[Math.floor((-10 - code) / 2)];
     }
 
-    // A keyboard and mouse row's inputs as the table shows them now, or as
-    // they were originally until the launcher fills in the table.
     pure function current-bindings(index: int) -> [InputBinding] {
         return root.keyboard-bindings.length > index ? root.keyboard-bindings[index] : root.keyboard-rows[index].bindings;
     }
@@ -701,17 +718,17 @@ export component ControlsView inherits Rectangle {
         return root.input-label(binding.inputs[0]) + " " + binding.joiner + " " + root.input-label(binding.inputs[1]);
     }
 
-    pure function keys-text(index: int) -> string {
+    public pure function keys-text(index: int) -> string {
         if root.current-bindings(index).length == 0 { return "—"; }
         if root.current-bindings(index).length == 1 { return root.binding-text(root.current-bindings(index)[0]); }
         return root.binding-text(root.current-bindings(index)[0]) + " / " + root.binding-text(root.current-bindings(index)[1]);
     }
 
-    pure function choice-help(code: int, control: int) -> string {
-        if code >= 0 { return root.keys-text(code); }
-        return "";
-    }
-    property <string> rebind-hint: @tr("Click to change this binding.");
+    pure callback choice-help(code: int, control: int) -> string;
+    choice-help(code, control) => { return code >= 0 ? root.keys-text(code) : ""; }
+    in property <string> rebind-hint: @tr("Click to change this binding.");
+    in property <string> keyboard-intro: @tr("Click a binding to change it, or + to add another.");
+    in property <string> notes-text: root.page == 0 ? @tr("Select a control to assign an action.") : "";
 
     // The tooltip owner of a row of the drawing.
     pure function row-tip-owner(control: PadControl) -> int {
@@ -724,7 +741,7 @@ export component ControlsView inherits Rectangle {
     // inputs that are neither fixed, the mouse's own, nor full screen, and
     // the headings of their sections.
     pure function choosable(row: InputRow) -> bool {
-        return row.id != "" && !row.fixed && !row.mouse-only;
+        return row.id != "" && !row.fixed && !row.mouse-only && !row.keyboard-only;
     }
 
     pure function heading-choosable(index: int) -> bool {
@@ -732,6 +749,7 @@ export component ControlsView inherits Rectangle {
             && root.choosable(root.keyboard-rows[index + 1]);
     }
 
+    property <bool> choose-trigger: root.choose-control == 6 || root.choose-control == 7;
     property <bool> choose-stick: (root.choose-control >= 16 && root.choose-control < 20) || root.choose-control >= 60;
     property <int> choose-current: root.choose-control >= 0 ? root.pad-codes[root.choose-control] : -1;
 
@@ -747,7 +765,7 @@ export component ControlsView inherits Rectangle {
         root.choose-control = -1;
     }
 
-    // The chooser for a control by number (pad_bindings.h), as the drawing's
+    // The chooser for a control by number (pad_controls.h), as the drawing's
     // rows or a raw joystick's list name it.
     function choose-index(control: int) {
         root.choose-glyph = root.control-glyph(control);
@@ -759,7 +777,7 @@ export component ControlsView inherits Rectangle {
     // A control pressed on the joystick: in the Custom mode it opens its
     // chooser, unless one is open.
     public function press-control(control: int) {
-        if root.choose-control < 0 && root.page == 0
+        if root.editable && root.choose-control < 0 && root.page == 0
             && (root.raw-view ? control >= 20 : control < 20) {
             root.choose-index(control);
         }
@@ -839,9 +857,8 @@ export component ControlsView inherits Rectangle {
         return @image-url("../third_party/sc-controller/images/button-images/START.svg");
     }
 
-    pure function raw-label(control: int) -> string {
-        return root.code-label(root.pad-codes[control], control);
-    }
+    pure callback raw-label(control: int) -> string;
+    raw-label(control) => { return root.code-label(root.pad-codes[control], control); }
 
     // Whether a row of the drawing's control is held; a stick's row in the
     // fixed layouts counts either axis.
@@ -873,7 +890,7 @@ export component ControlsView inherits Rectangle {
         }
     }
 
-    function hide-tip() {
+    public function hide-tip() {
         tip-timer.stop();
         root.tip-shown = false;
         root.tip-owner = -1;
@@ -908,10 +925,13 @@ export component ControlsView inherits Rectangle {
     changed choose-control => {
         root.hide-tip();
     }
-
-    pure function pad-binding(control: PadControl) -> string {
-        return root.raw-label(root.control-index(control));
+    public function dismiss-chooser() {
+        root.choose-control = -1;
+        root.hide-tip();
     }
+
+    pure callback pad-binding(control: PadControl) -> string;
+    pad-binding(control) => { return root.raw-label(root.control-index(control)); }
 
     VerticalLayout {
         spacing: 8px;
@@ -923,7 +943,7 @@ export component ControlsView inherits Rectangle {
             Text {
                 horizontal-stretch: 1;
                 vertical-alignment: center;
-                text: @tr("Click a binding to change it, or + to add another.");
+                text: root.keyboard-intro;
                 wrap: word-wrap;
                 font-size: 12px;
                 color: Palette.foreground;
@@ -946,10 +966,12 @@ export component ControlsView inherits Rectangle {
                 width: 100%;
                 height: 100%;
                 held: root.pad-held;
-                editable: true;
+                editable: root.editable;
                 control-clicked(control, title) => {
-                    root.choose-index(control);
-                    root.choose-title = title;
+                    if root.editable {
+                        root.choose-index(control);
+                        root.choose-title = title;
+                    }
                 }
                 binding(control) => { return root.code-label(root.pad-codes[control], control); }
             }
@@ -959,10 +981,12 @@ export component ControlsView inherits Rectangle {
                 width: 100%;
                 height: 100%;
                 held: root.pad-held;
-                editable: true;
+                editable: root.editable;
                 control-clicked(control, title) => {
-                    root.choose-index(control);
-                    root.choose-title = title;
+                    if root.editable {
+                        root.choose-index(control);
+                        root.choose-title = title;
+                    }
                 }
                 binding(control) => { return root.code-label(root.pad-codes[control], control); }
             }
@@ -1038,7 +1062,7 @@ export component ControlsView inherits Rectangle {
                     y: root.column-y;
                     width: root.box-width;
                     title: "LT";
-                    editable: true;
+                    editable: root.editable;
                     rows: [{ control: PadControl.left-trigger, glyph: @image-url("../third_party/sc-controller/images/button-images/LT.svg") }];
                     binding(c) => { return root.pad-binding(c); }
                     held(c) => { return root.control-held(c); }
@@ -1053,7 +1077,7 @@ export component ControlsView inherits Rectangle {
                     y: lt.y + lt.height + root.box-gap;
                     width: root.box-width;
                     title: "LB";
-                    editable: true;
+                    editable: root.editable;
                     rows: [{ control: PadControl.left-shoulder, glyph: @image-url("../third_party/sc-controller/images/button-images/LB.svg") }];
                     binding(c) => { return root.pad-binding(c); }
                     held(c) => { return root.control-held(c); }
@@ -1069,10 +1093,13 @@ export component ControlsView inherits Rectangle {
                     y: lb.y + lb.height + root.box-gap;
                     width: root.box-width;
                     title: @tr("Left stick");
-                    editable: true;
-                    rows: [
+                    editable: root.editable;
+                    rows: root.editable ? [
                         { control: PadControl.left-stick-x, glyph: @image-url("../third_party/sc-controller/images/STICK.svg"), caption: @tr("left and right") },
                         { control: PadControl.left-stick-y, glyph: @image-url("../third_party/sc-controller/images/STICK.svg"), caption: @tr("up and down") },
+                        { control: PadControl.left-stick-click, glyph: @image-url("../third_party/sc-controller/images/STICK.svg"), caption: @tr("click") }
+                    ] : [
+                        { control: PadControl.left-stick, glyph: @image-url("../third_party/sc-controller/images/STICK.svg"), caption: @tr("move") },
                         { control: PadControl.left-stick-click, glyph: @image-url("../third_party/sc-controller/images/STICK.svg"), caption: @tr("click") }
                     ];
                     binding(c) => { return root.pad-binding(c); }
@@ -1088,7 +1115,7 @@ export component ControlsView inherits Rectangle {
                     y: ls.y + ls.height + root.box-gap;
                     width: root.box-width;
                     title: @tr("D-pad");
-                    editable: true;
+                    editable: root.editable;
                     rows: [
                         { control: PadControl.dpad-up, glyph: @image-url("../third_party/sc-controller/images/DPAD_UP.svg") },
                         { control: PadControl.dpad-down, glyph: @image-url("../third_party/sc-controller/images/DPAD_DOWN.svg") },
@@ -1108,7 +1135,7 @@ export component ControlsView inherits Rectangle {
                     y: root.column-y;
                     width: root.box-width;
                     title: "RT";
-                    editable: true;
+                    editable: root.editable;
                     rows: [{ control: PadControl.right-trigger, glyph: @image-url("../third_party/sc-controller/images/button-images/RT.svg") }];
                     binding(c) => { return root.pad-binding(c); }
                     held(c) => { return root.control-held(c); }
@@ -1123,7 +1150,7 @@ export component ControlsView inherits Rectangle {
                     y: rt.y + rt.height + root.box-gap;
                     width: root.box-width;
                     title: "RB";
-                    editable: true;
+                    editable: root.editable;
                     rows: [{ control: PadControl.right-shoulder, glyph: @image-url("../third_party/sc-controller/images/button-images/RB.svg") }];
                     binding(c) => { return root.pad-binding(c); }
                     held(c) => { return root.control-held(c); }
@@ -1138,7 +1165,7 @@ export component ControlsView inherits Rectangle {
                     y: rb.y + rb.height + root.box-gap;
                     width: root.box-width;
                     title: @tr("Buttons");
-                    editable: true;
+                    editable: root.editable;
                     line-y: root.at-y(111);
                     rows: [
                         { control: PadControl.y, glyph: @image-url("../third_party/sc-controller/images/button-images/Y.svg") },
@@ -1162,10 +1189,13 @@ export component ControlsView inherits Rectangle {
                     y: fb.y + fb.height + root.box-gap;
                     width: root.box-width;
                     title: @tr("Right stick");
-                    editable: true;
-                    rows: [
+                    editable: root.editable;
+                    rows: root.editable ? [
                         { control: PadControl.right-stick-x, glyph: @image-url("../third_party/sc-controller/images/STICK.svg"), caption: @tr("left and right") },
                         { control: PadControl.right-stick-y, glyph: @image-url("../third_party/sc-controller/images/STICK.svg"), caption: @tr("up and down") },
+                        { control: PadControl.right-stick-click, glyph: @image-url("../third_party/sc-controller/images/STICK.svg"), caption: @tr("click") }
+                    ] : [
+                        { control: PadControl.right-stick, glyph: @image-url("../third_party/sc-controller/images/STICK.svg"), caption: @tr("move") },
                         { control: PadControl.right-stick-click, glyph: @image-url("../third_party/sc-controller/images/STICK.svg"), caption: @tr("click") }
                     ];
                     binding(c) => { return root.pad-binding(c); }
@@ -1181,7 +1211,7 @@ export component ControlsView inherits Rectangle {
                     y: 0px;
                     width: root.centre-box-width;
                     title: "Back";
-                    editable: true;
+                    editable: root.editable;
                     rows: [{ control: PadControl.back, glyph: @image-url("../third_party/sc-controller/images/button-images/BACK.svg") }];
                     binding(c) => { return root.pad-binding(c); }
                     held(c) => { return root.control-held(c); }
@@ -1196,7 +1226,7 @@ export component ControlsView inherits Rectangle {
                     y: 0px;
                     width: root.centre-box-width;
                     title: "Start";
-                    editable: true;
+                    editable: root.editable;
                     rows: [{ control: PadControl.start, glyph: @image-url("../third_party/sc-controller/images/button-images/START.svg") }];
                     binding(c) => { return root.pad-binding(c); }
                     held(c) => { return root.control-held(c); }
@@ -1296,7 +1326,7 @@ export component ControlsView inherits Rectangle {
                                     bar: true;
                                     value: root.pad-axis-values[axis-index];
                                     binding: root.raw-label(60 + axis-index);
-                                    editable: true;
+                                    editable: root.editable;
                                     clicked => {
                                         root.choose-index(60 + axis-index);
                                     }
@@ -1316,7 +1346,7 @@ export component ControlsView inherits Rectangle {
                                     glyph: root.control-glyph(self.control);
                                     held: root.pad-held[self.control];
                                     binding: root.raw-label(self.control);
-                                    editable: true;
+                                    editable: root.editable;
                                     clicked => {
                                         root.choose-index(self.control);
                                     }
@@ -1351,7 +1381,7 @@ export component ControlsView inherits Rectangle {
                                             label: "" + (self.button + 1);
                                             held: root.pad-held[20 + self.button];
                                             binding: root.raw-label(20 + self.button);
-                                            editable: true;
+                                            editable: root.editable;
                                             clicked => {
                                                 root.choose-index(20 + self.button);
                                             }
@@ -1427,7 +1457,8 @@ export component ControlsView inherits Rectangle {
                         for row[index] in root.keyboard-rows: line := Rectangle {
                             // The row's current bindings, or its original ones before
                             // the launcher supplies a copy.
-                            property <[InputBinding]> current: root.keyboard-bindings.length > index ? root.keyboard-bindings[index] : row.bindings;
+                            property <[InputBinding]> current:
+                                root.keyboard-bindings.length > index ? root.keyboard-bindings[index] : row.bindings;
 
                             height: 40px;
                             background: row.section != "" ? Palette.background : transparent;
@@ -1586,15 +1617,14 @@ export component ControlsView inherits Rectangle {
 
             notes-text := Text {
                 horizontal-stretch: 1;
-                text: root.page == 0 ? @tr("Select a control to assign an action.") : "";
+                text: root.notes-text;
                 wrap: word-wrap;
                 font-size: 12px;
                 color: Palette.foreground;
                 opacity: 0.75;
             }
 
-            // The Custom mode's bindings start over from the game's defaults.
-            if root.page == 0: VerticalLayout {
+            if root.page == 0 && root.editable: VerticalLayout {
                 alignment: center;
 
                 Button {
@@ -1717,7 +1747,7 @@ export component ControlsView inherits Rectangle {
                                 property <int> code: -10 - 2 * index;
                                 visible: root.choose-stick;
                                 height: root.choose-stick ? 26px : 0px;
-                                label: root.axis-choice-label(code);
+                                label: axis;
                                 help: root.choice-help(code - (root.choose-reversed ? 1 : 0), root.choose-control);
                                 hovered(on, x, y, h) => {
                                     root.hover-tip(110 - code, on, "", self.help, x, y, h);
@@ -1728,6 +1758,35 @@ export component ControlsView inherits Rectangle {
                                 }
                             }
 
+                            for choice[index] in root.button-choices: ChoiceRow {
+                                property <int> code: -2 - index;
+                                visible: !root.choose-stick;
+                                height: root.choose-stick ? 0px : 26px;
+                                label: choice;
+                                help: root.choice-help(code, root.choose-control);
+                                hovered(on, x, y, h) => {
+                                    root.hover-tip(102 + index, on, "", self.help, x, y, h);
+                                }
+                                selected: root.choose-current == code;
+                                clicked => { root.pick(code); }
+                            }
+
+                            if root.choose-trigger && root.trigger-choices.length > 0: ChoiceHeading {
+                                text: @tr("Analog");
+                            }
+
+                            for choice[index] in root.trigger-choices: ChoiceRow {
+                                property <int> code: -10 - index;
+                                visible: root.choose-trigger;
+                                height: root.choose-trigger ? 26px : 0px;
+                                label: choice;
+                                help: root.choice-help(code, root.choose-control);
+                                hovered(on, x, y, h) => {
+                                    root.hover-tip(130 - code, on, "", self.help, x, y, h);
+                                }
+                                selected: root.choose-current == code;
+                                clicked => { root.pick(code); }
+                            }
 
                             for row[index] in root.keyboard-rows: VerticalLayout {
                                 if !root.choose-stick && root.heading-choosable(index): ChoiceHeading {

@@ -1,6 +1,6 @@
 #include "sdl2-re/launcher.h"
 #include "launcher.h"
-#include <nfd.h>
+#include "sdl2-re/launcher_platform.h"
 
 #include <algorithm>
 #include <chrono>
@@ -18,36 +18,6 @@ std::shared_ptr<slint::VectorModel<T>> model(std::vector<T> rows)
 {
     return std::make_shared<slint::VectorModel<T>>(std::move(rows));
 }
-
-#ifdef __linux__
-bool running_under_gamescope()
-{
-    const char *desktop = std::getenv("XDG_CURRENT_DESKTOP");
-
-    return std::getenv("GAMESCOPE_WAYLAND_DISPLAY") != nullptr ||
-           (desktop != nullptr && std::string_view(desktop) == "gamescope");
-}
-
-/* Fits the launcher to the output, as the Steam Deck's own scale is too
-   large, unless SLINT_SCALE_FACTOR is set. */
-void fit_scale_to_output()
-{
-    constexpr double pageWidth = 800.0;
-    constexpr double pageHeight = 660.0;
-    SDL_DisplayMode mode;
-
-    if (std::getenv("SLINT_SCALE_FACTOR") != nullptr || SDL_InitSubSystem(SDL_INIT_VIDEO) != 0)
-        return;
-    if (SDL_GetDesktopDisplayMode(0, &mode) == 0 && mode.w > 0 && mode.h > 0) {
-        const double scale = std::clamp(std::min(mode.w / pageWidth, mode.h / pageHeight), 0.5, 4.0);
-        char text[16];
-
-        std::snprintf(text, sizeof(text), "%.2f", std::floor(scale * 20.0) / 20.0);
-        setenv("SLINT_SCALE_FACTOR", text, 0);
-    }
-    SDL_QuitSubSystem(SDL_INIT_VIDEO);
-}
-#endif
 
 void showKeys(LauncherWindow &window, const Bindings &profile)
 {
@@ -294,15 +264,10 @@ bool runLauncher(const std::string &title, Bindings &bindings, const std::filesy
                  const ArtworkLoader &loadArtwork, const InstallationFinder &findInstallations)
 {
     SDL_SetMainReady();
-#ifdef __linux__
-    const bool gamescope = running_under_gamescope();
-    if (gamescope) fit_scale_to_output();
-#endif
+    const bool gamescope = fitLauncherToGamescope(800, 660);
     Bindings draft = bindings;
     auto window = LauncherWindow::create();
-#ifdef __linux__
     if (gamescope) window->window().set_fullscreen(true);
-#endif
 #ifdef __APPLE__
     window->set_apple_keys(true);
 #endif
@@ -373,23 +338,17 @@ bool runLauncher(const std::string &title, Bindings &bindings, const std::filesy
     });
     window->on_bindings_reset([&] { draft.resetKeys(); showKeys(*window, draft); });
     window->on_browse([&] {
-        if (NFD_Init() != NFD_OKAY) { window->set_error_message(NFD_GetError()); return; }
-        nfdu8char_t *selected = nullptr;
-        const auto directory = fromString(window->get_directory());
-        std::error_code error;
-        const auto current = std::filesystem::is_directory(directory, error) ? pathText(directory) : std::string{};
-        const auto result = NFD_PickFolderU8(&selected, current.empty() ? nullptr : current.c_str());
-        std::optional<String> folder;
-        if (result == NFD_OKAY && selected) {
-            folder.emplace(selected);
-            NFD_FreePathU8(selected);
-        } else if (result == NFD_ERROR) window->set_error_message(NFD_GetError());
-        NFD_Quit();
-        if (!folder) return;
+        FolderPicker dialog;
+        const auto choice = dialog.pick(fromString(window->get_directory()));
+        if (choice.status != FolderStatus::Selected) {
+            if (choice.status != FolderStatus::Cancelled)
+                window->set_error_message(String(choice.error));
+            return;
+        }
         try {
-            if (picker) picker->addPath(fromString(*folder));
+            if (picker) picker->addPath(choice.directory);
             else {
-                window->set_directory(*folder);
+                window->set_directory(String(pathText(choice.directory)));
                 window->set_error_message("");
             }
         } catch (const std::exception &e) {

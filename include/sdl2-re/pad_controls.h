@@ -47,9 +47,8 @@ static const char *const g_apszSdlPadControls[SDL_PAD_CONTROLS] = {
     "axis-1", "axis-2", "axis-3", "axis-4", "axis-5", "axis-6", "axis-7", "axis-8"
 };
 
-/* SDL's Steam Deck driver numbers PADDLE1..4 as R4, L4, R5, L5. Rear
- * buttons mirror the D-pad, including its communications-menu behavior.
- * Steam Input can expose the same directions on its virtual controller. */
+/* SDL numbers the Steam Deck's rear buttons R4, L4, R5, L5. This layout
+ * mirrors them on the D-pad, as Steam Input can on a virtual controller. */
 static inline int SdlSteamDeckPaddleControl(int paddle)
 {
     static const int controls[4] = {14, 12, 15, 13};
