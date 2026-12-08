@@ -45,6 +45,7 @@ public:
     int source = SDL_PAD_SOURCE_AUTO, slot = 0, deadZone = 22;
     std::map<std::string, Calibration> calibration; // SDL joystick GUID
     std::filesystem::path directory;
+    std::vector<std::filesystem::path> addedInstallations;
     std::map<std::string, bool> flags;
 
     bool assignKey(size_t row, size_t slot, const Binding &binding);

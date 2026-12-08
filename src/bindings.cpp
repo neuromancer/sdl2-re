@@ -89,6 +89,7 @@ void Bindings::load(const std::filesystem::path &file)
     deadZone = 22;
     calibration.clear();
     directory.clear();
+    addedInstallations.clear();
     flags.clear();
     std::string line, kind, id;
     while (std::getline(in, line)) {
@@ -100,9 +101,14 @@ void Bindings::load(const std::filesystem::path &file)
                 device >= 0 && device <= 1 && zone >= 0 && zone <= 33) {
                 source = layout; slot = device; deadZone = zone;
             }
-        } else if (kind == "directory") {
+        } else if (kind == "directory" || kind == "installation") {
             std::string path;
-            if (row >> std::quoted(path)) directory = std::u8string(path.begin(), path.end());
+            if (row >> std::quoted(path)) {
+                std::filesystem::path decoded = std::u8string(path.begin(), path.end());
+                if (kind == "directory") directory = std::move(decoded);
+                else if (!decoded.empty() && std::ranges::find(addedInstallations, decoded) == addedInstallations.end())
+                    addedInstallations.push_back(std::move(decoded));
+            }
         } else if (kind == "flag") {
             bool value;
             if (row >> id >> value) flags[id] = value;
@@ -149,6 +155,10 @@ void Bindings::save(const std::filesystem::path &file) const
         out.open(temp);
         const auto path = directory.u8string();
         out << "directory " << std::quoted(std::string(path.begin(), path.end())) << '\n';
+        for (const auto &installation : addedInstallations) {
+            const auto utf8 = installation.u8string();
+            out << "installation " << std::quoted(std::string(utf8.begin(), utf8.end())) << '\n';
+        }
         for (const auto &[id, value] : flags) out << "flag " << id << ' ' << value << '\n';
         out << "device " << source << ' ' << slot << ' ' << deadZone << '\n';
         for (const auto &[guid, c] : calibration)

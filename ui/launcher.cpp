@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
+#include <optional>
 
 namespace sdl2re {
 namespace {
@@ -67,6 +69,105 @@ std::filesystem::path fromString(const String &value)
 {
     const std::string_view text(value);
     return std::u8string(text.begin(), text.end());
+}
+
+std::string pathText(const std::filesystem::path &path)
+{
+    const auto text = path.u8string();
+    return {text.begin(), text.end()};
+}
+
+bool sameDirectory(const std::filesystem::path &left, const std::filesystem::path &right)
+{
+    std::error_code error;
+    return left == right || std::filesystem::equivalent(left, right, error);
+}
+
+class InstallationPicker {
+    LauncherWindow &window;
+    Bindings &profile;
+    const InstallationFinder &find;
+    std::vector<LauncherInstallation> entries;
+
+    int indexOf(const std::filesystem::path &path) const
+    {
+        const auto it = std::find_if(entries.begin(), entries.end(), [&](const auto &entry) {
+            return sameDirectory(entry.directory, path);
+        });
+        return it == entries.end() ? -1 : static_cast<int>(it - entries.begin());
+    }
+
+    int add(const std::filesystem::path &root, bool remember)
+    {
+        int first = -1;
+        for (auto &entry : find(root)) {
+            int index = indexOf(entry.directory);
+            const auto matches = [&](const auto &path) { return sameDirectory(path, entry.directory); };
+            if (remember && std::ranges::none_of(profile.addedInstallations, matches))
+                profile.addedInstallations.push_back(entry.directory);
+            if (index < 0) {
+                index = static_cast<int>(entries.size());
+                entries.push_back(std::move(entry));
+            } else entries[index] = std::move(entry);
+            if (first < 0) first = index;
+        }
+        return first;
+    }
+
+    void select(int index)
+    {
+        if (index < 0 || static_cast<size_t>(index) >= entries.size()) return;
+        window.set_installation_index(index);
+        window.set_directory(String(pathText(entries[index].directory)));
+        window.set_error_message("");
+    }
+
+    void show(int selected)
+    {
+        std::vector<String> labels;
+        for (const auto &entry : entries) labels.emplace_back(entry.edition + " — " + pathText(entry.directory));
+        window.set_installations(model(std::move(labels)));
+        select(selected);
+    }
+
+public:
+    InstallationPicker(LauncherWindow &window, Bindings &profile, const InstallationFinder &find)
+        : window(window), profile(profile), find(find)
+    {
+        window.set_use_installations(true);
+        add({}, false);
+        for (const auto &path : profile.addedInstallations)
+            if (indexOf(path) < 0) add(path, false);
+        int selected = -1;
+        if (!profile.directory.empty()) {
+            selected = indexOf(profile.directory);
+            if (selected < 0) selected = add(profile.directory, true);
+        }
+        show(selected < 0 ? 0 : selected);
+        window.on_installation_selected([this](int index) { select(index); });
+    }
+
+    void addPath(const std::filesystem::path &path)
+    {
+        const int selected = add(path, true);
+        if (selected < 0) {
+            window.set_error_message(String("No supported game installation found in " + pathText(path)));
+            return;
+        }
+        show(selected);
+        window.invoke_refresh_artwork();
+    }
+};
+
+slint::Image titleImage(const LauncherArtwork &art)
+{
+    const uint64_t count = uint64_t(art.width) * art.height;
+    if (count == 0 || count != art.pixels.size() || count > std::numeric_limits<uint32_t>::max()) return {};
+    slint::SharedPixelBuffer<slint::Rgba8Pixel> buffer(art.width, art.height);
+    std::transform(art.pixels.begin(), art.pixels.end(), buffer.begin(), [](SDL_Color c) {
+        return slint::Rgba8Pixel{c.r, c.g, c.b, c.a};
+    });
+    return slint::Image(std::move(buffer));
 }
 
 class ControllerView {
@@ -189,7 +290,8 @@ public:
 
 bool runLauncher(const std::string &title, Bindings &bindings, const std::filesystem::path &file,
                  std::span<const LaunchFlag> flags,
-                 const std::function<void(const std::filesystem::path &)> &validateDirectory)
+                 const std::function<void(const std::filesystem::path &)> &validateDirectory,
+                 const ArtworkLoader &loadArtwork, const InstallationFinder &findInstallations)
 {
     SDL_SetMainReady();
 #ifdef __linux__
@@ -205,8 +307,25 @@ bool runLauncher(const std::string &title, Bindings &bindings, const std::filesy
     window->set_apple_keys(true);
 #endif
     window->set_game_title(String(title));
-    const auto path = draft.directory.u8string();
-    window->set_directory(String(std::string(path.begin(), path.end())));
+    std::optional<InstallationPicker> picker;
+    if (findInstallations) picker.emplace(*window, draft, findInstallations);
+    else window->set_directory(String(pathText(draft.directory)));
+    slint::Timer artworkTimer;
+    if (loadArtwork) {
+        const auto refresh = [&] {
+            artworkTimer.start(slint::TimerMode::SingleShot, std::chrono::milliseconds(200), [&] {
+                try {
+                    const auto directory = fromString(window->get_directory());
+                    window->set_title_artwork(picker && directory.empty() ? slint::Image{} : titleImage(loadArtwork(directory)));
+                } catch (const std::exception &) {
+                    // The data may be unavailable, for example after ejecting a disc.
+                    window->set_title_artwork({});
+                }
+            });
+        };
+        window->on_refresh_artwork(refresh);
+        refresh();
+    }
     std::vector<InputRow> rows;
     for (const auto &action : draft.actions) {
         InputRow row{};
@@ -220,7 +339,7 @@ bool runLauncher(const std::string &title, Bindings &bindings, const std::filesy
     std::vector<bool> values;
     for (const auto &flag : flags) {
         labels.emplace_back(flag.label);
-        values.push_back(draft.flags[flag.id]);
+        values.push_back(draft.flags.try_emplace(flag.id, flag.defaultValue).first->second);
     }
     const auto options = model(std::move(values));
     window->set_option_labels(model(std::move(labels)));
@@ -256,19 +375,35 @@ bool runLauncher(const std::string &title, Bindings &bindings, const std::filesy
     window->on_browse([&] {
         if (NFD_Init() != NFD_OKAY) { window->set_error_message(NFD_GetError()); return; }
         nfdu8char_t *selected = nullptr;
-        std::string current(window->get_directory());
+        const auto directory = fromString(window->get_directory());
+        std::error_code error;
+        const auto current = std::filesystem::is_directory(directory, error) ? pathText(directory) : std::string{};
         const auto result = NFD_PickFolderU8(&selected, current.empty() ? nullptr : current.c_str());
+        std::optional<String> folder;
         if (result == NFD_OKAY && selected) {
-            window->set_directory(selected);
-            window->set_error_message("");
+            folder.emplace(selected);
             NFD_FreePathU8(selected);
         } else if (result == NFD_ERROR) window->set_error_message(NFD_GetError());
         NFD_Quit();
+        if (!folder) return;
+        try {
+            if (picker) picker->addPath(fromString(*folder));
+            else {
+                window->set_directory(*folder);
+                window->set_error_message("");
+            }
+        } catch (const std::exception &e) {
+            window->set_error_message(e.what());
+        }
     });
     bool accepted = false;
     window->on_launch([&] {
         try {
             draft.directory = fromString(window->get_directory());
+            if (picker && draft.directory.empty()) {
+                window->set_error_message("Choose a game installation first.");
+                return;
+            }
             validateDirectory(draft.directory);
             draft.slot = window->get_slot();
             draft.source = window->get_source();
@@ -278,6 +413,7 @@ bool runLauncher(const std::string &title, Bindings &bindings, const std::filesy
             slint::quit_event_loop();
         } catch (const std::exception &e) {
             window->set_error_message(e.what());
+            if (picker) window->invoke_refresh_artwork();
         }
     });
     window->on_cancel([] { slint::quit_event_loop(); });

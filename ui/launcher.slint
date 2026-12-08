@@ -5,10 +5,17 @@ export { InputBinding, InputRow, PadDevice, StickView, CalibrationStep, Calibrat
 
 export component LauncherWindow inherits Window {
     in property <string> game-title;
+    in property <image> title-artwork;
     title: root.game-title;
     preferred-width: 860px;
     preferred-height: 660px;
     in-out property <string> directory;
+    in property <bool> use-installations;
+    in property <[string]> installations;
+    in-out property <int> installation-index;
+    callback installation-selected(int);
+    callback refresh-artwork();
+    changed directory => { root.refresh-artwork(); }
     in property <[string]> option-labels;
     in property <[bool]> option-values;
     callback option-changed(int, bool);
@@ -52,17 +59,36 @@ export component LauncherWindow inherits Window {
         visible: !root.calibrating;
         padding: 14px;
         spacing: 10px;
+        if root.title-artwork.width > 0: Image {
+            height: 80px;
+            source: root.title-artwork;
+            image-fit: contain;
+            image-rendering: pixelated;
+        }
         tabs := TabWidget {
             Tab {
                 title: @tr("Game");
                 VerticalBox {
                     alignment: start;
                     padding: 14px;
-                    Text { text: @tr("Game data directory"); color: Palette.foreground; }
+                    Text {
+                        text: root.use-installations ? @tr("Game installation") : @tr("Game data directory");
+                        color: Palette.foreground;
+                    }
                     HorizontalLayout {
                         spacing: 8px;
-                        LineEdit { text <=> root.directory; placeholder-text: @tr("Detect automatically"); }
-                        Button { text: @tr("Browse…"); clicked => { root.browse(); } }
+                        if root.use-installations: ComboBox {
+                            horizontal-stretch: 1;
+                            enabled: root.installations.length > 0;
+                            model: root.installations.length > 0 ? root.installations : [@tr("No installations found")];
+                            current-index <=> root.installation-index;
+                            selected(_) => { root.installation-selected(self.current-index); }
+                        }
+                        if !root.use-installations: LineEdit { text <=> root.directory; placeholder-text: @tr("Detect automatically"); }
+                        Button {
+                            text: root.use-installations ? @tr("Add path…") : @tr("Browse…");
+                            clicked => { root.browse(); }
+                        }
                     }
                     for label[index] in root.option-labels: CheckBox {
                         text: label;
@@ -120,7 +146,12 @@ export component LauncherWindow inherits Window {
             alignment: end;
             spacing: 8px;
             Button { text: @tr("Cancel"); clicked => { root.cancel(); } }
-            Button { text: @tr("Start game"); primary: true; clicked => { root.launch(); } }
+            Button {
+                text: @tr("Start game");
+                primary: true;
+                enabled: !root.use-installations || root.installations.length > 0;
+                clicked => { root.launch(); }
+            }
         }
     }
 

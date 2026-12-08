@@ -23,6 +23,7 @@ void check(const std::filesystem::path &file)
     require(bindings.assignPad(18, -11), "invert analog axis");
     require(!bindings.assignPad(18, 0) && !bindings.assignPad(0, -10), "reject incompatible control types");
     bindings.directory = std::filesystem::path(u8"Game disc 日本");
+    bindings.addedInstallations = {bindings.directory, std::filesystem::path(u8"Other demo")};
     bindings.flags["wide"] = true;
     bindings.calibration["virtual"].low[0] = 100;
     bindings.save(file);
@@ -30,6 +31,7 @@ void check(const std::filesystem::path &file)
     loaded.load(file);
     require(bindings.keys == loaded.keys && bindings.pad == loaded.pad && loaded.directory == bindings.directory &&
         loaded.flags["wide"] && loaded.calibration.at("virtual").low[0] == 100, "round trip preferences");
+    require(loaded.addedInstallations == bindings.addedInstallations, "round trip added installations");
     sdl2re::InputState state(loaded);
     std::vector<std::pair<int, bool>> events;
     auto emit = [&](int action, bool down) { events.emplace_back(action, down); };
