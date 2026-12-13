@@ -46,6 +46,8 @@ public:
     std::map<std::string, Calibration> calibration; // SDL joystick GUID
     std::filesystem::path directory;
     std::vector<std::filesystem::path> addedInstallations;
+    std::filesystem::path mt32Roms;
+    std::string soundDevice;
     std::map<std::string, bool> flags;
 
     bool assignKey(size_t row, size_t slot, const Binding &binding);

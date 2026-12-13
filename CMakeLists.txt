@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 project(sdl2_re LANGUAGES C CXX)
 option(SDL2_RE_LAUNCHER "Build the Slint launcher and binding editor" ON)
+option(SDL2_RE_MT32 "Build MT-32 ROM detection and synthesis with Munt" OFF)
 
 if(NOT TARGET SDL2::SDL2)
     if(SDL2_LIBRARY AND SDL2_INCLUDE_DIR)
@@ -26,6 +27,21 @@ add_library(sdl2-re-input STATIC src/bindings.cpp src/input.cpp src/axes.cpp src
 target_compile_features(sdl2-re-input PUBLIC cxx_std_20)
 target_include_directories(sdl2-re-input PUBLIC include)
 target_link_libraries(sdl2-re-input PUBLIC sdl2-re-platform)
+
+if(SDL2_RE_MT32)
+    include(FetchContent)
+    set(libmt32emu_SHARED OFF)
+    set(libmt32emu_BUILD_TESTING OFF)
+    FetchContent_Declare(munt
+        URL https://codeload.github.com/munt/munt/tar.gz/refs/tags/libmt32emu_2_8_6
+        URL_HASH SHA256=9d351ccc4671027bdaf62ddc08aafdec8971ecb61835d9324bce949916cb0775
+        SOURCE_SUBDIR mt32emu)
+    FetchContent_MakeAvailable(munt)
+    add_library(sdl2-re-mt32 STATIC src/mt32.cpp)
+    target_compile_features(sdl2-re-mt32 PUBLIC cxx_std_20)
+    target_include_directories(sdl2-re-mt32 PUBLIC include)
+    target_link_libraries(sdl2-re-mt32 PUBLIC MT32Emu::mt32emu PRIVATE SDL2::SDL2)
+endif()
 
 if(APPLE)
     target_link_libraries(sdl2-re-input PRIVATE "-framework IOKit" "-framework CoreFoundation")

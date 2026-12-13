@@ -14,6 +14,7 @@ Add this repository as a submodule and call `add_subdirectory(sdl2-re)`.
 | `sdl2-re-graphics` | OpenGL function loading and shader helpers, aspect-correct window coordinates, screenshot directories and PNG output. |
 | `sdl2-re-input` | C++ input profiles, action dispatch, joystick snapshots and platform axis descriptions. Links `sdl2-re-platform`. |
 | `sdl2-re-launcher` | A ready-made Slint launcher, installation picker and binding editor. |
+| `sdl2-re-mt32` | Optional MT-32 and CM-32L ROM detection and synthesis using Munt. |
 
 For a custom launcher window, call `sdl2_re_target_launcher(your_target your_window.slint)`.
 Import the editor from `@sdl2-re/controls.slint` and the calibration view from
@@ -30,9 +31,13 @@ Fontconfig and the desktop portal.
 2. Load the profile from the path returned by `preferenceFile(organization, application)`. Pass it to `runLauncher` with launch flags and a directory-validation callback. Each flag can supply a default for profiles without a saved value. An optional artwork callback receives the current directory, including an empty path for auto-detection. Return RGBA pixels to display above the tabs or an empty `LauncherArtwork` to hide the image. Start validates the directory and saves preferences. Cancel discards the edits.
 3. Feed keyboard, button and wheel events to `InputState`. Its callback receives press and release transitions. Use `held(command)` for movement and `axis(index)` for analog travel. Clear the state on focus loss. `JoystickReader` supplies live snapshots for mapped controllers and raw joysticks on the three desktop platforms.
 
-For an installation picker, pass an `InstallationFinder` as the last argument to `runLauncher`. Return validated data directories and their edition labels. An empty root requests the default search. **Add path…** passes the chosen folder and can add several installations at once. The picker merges aliases and restores the last valid selection. **Start game** also saves manually added installations, which the launcher checks again the next time it opens.
+For an installation picker, pass an `InstallationFinder` to `runLauncher`. Return validated data directories and their edition labels. An empty root requests the default search. **Add path…** passes the chosen folder and can add several installations at once. The picker merges aliases and restores the last valid selection. **Start game** also saves manually added installations, which the launcher checks again the next time it opens.
 
 The file stores changed bindings by action ID. An empty binding stays unbound, and new actions pick up their defaults. Joystick calibration is stored per device GUID.
+
+Enable `SDL2_RE_MT32` and link `sdl2-re-mt32` to use Roland music. The built-in launcher then offers AdLib and Roland MT-32. `Mt32Roms::scan` identifies matching control and PCM images, including split dumps. The launcher saves the choice in `flags["mt32"]` and the folder in `mt32Roms`.
+
+Pass the game's supported `LauncherSoundDevice` entries to `runLauncher` for a separate **Sound** selector. The first entry is the default. **Start game** saves the selected ID in `Bindings::soundDevice`.
 
 ## Build scripts
 

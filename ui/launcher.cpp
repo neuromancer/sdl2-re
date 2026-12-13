@@ -1,6 +1,9 @@
 #include "sdl2-re/launcher.h"
 #include "launcher.h"
 #include "sdl2-re/launcher_platform.h"
+#ifdef SDL2_RE_MT32
+#include "sdl2-re/mt32.h"
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -261,7 +264,8 @@ public:
 bool runLauncher(const std::string &title, Bindings &bindings, const std::filesystem::path &file,
                  std::span<const LaunchFlag> flags,
                  const std::function<void(const std::filesystem::path &)> &validateDirectory,
-                 const ArtworkLoader &loadArtwork, const InstallationFinder &findInstallations)
+                 const ArtworkLoader &loadArtwork, const InstallationFinder &findInstallations,
+                 std::span<const LauncherSoundDevice> soundDevices)
 {
     SDL_SetMainReady();
     const bool gamescope = fitLauncherToGamescope(800, 660);
@@ -272,6 +276,38 @@ bool runLauncher(const std::string &title, Bindings &bindings, const std::filesy
     window->set_apple_keys(true);
 #endif
     window->set_game_title(String(title));
+    std::vector<String> soundLabels;
+    int soundIndex = 0;
+    for (const auto &device : soundDevices) {
+        if (device.id == draft.soundDevice) soundIndex = static_cast<int>(soundLabels.size());
+        soundLabels.emplace_back(device.label);
+    }
+    window->set_sound_devices(model(std::move(soundLabels)));
+    window->set_sound_index(soundIndex);
+#ifdef SDL2_RE_MT32
+    window->set_music_available(true);
+    window->set_music_index(draft.flags["mt32"] ? 1 : 0);
+    const auto refreshRoms = [&] {
+        const auto roms = Mt32Roms::scan(draft.mt32Roms);
+        window->set_mt32_ready(roms.ready());
+        window->set_mt32_detail(String(roms.detail));
+    };
+    if (window->get_mt32_selected()) refreshRoms();
+    window->on_music_selected([&](bool mt32) {
+        draft.flags["mt32"] = mt32;
+        if (mt32) refreshRoms();
+    });
+    window->on_browse_roms([&] {
+        FolderPicker dialog;
+        const auto choice = dialog.pick(draft.mt32Roms);
+        if (choice.status == FolderStatus::Selected) {
+            draft.mt32Roms = choice.directory;
+            window->set_error_message({});
+            refreshRoms();
+        } else if (choice.status != FolderStatus::Cancelled)
+            window->set_error_message(String(choice.error));
+    });
+#endif
     std::optional<InstallationPicker> picker;
     if (findInstallations) picker.emplace(*window, draft, findInstallations);
     else window->set_directory(String(pathText(draft.directory)));
@@ -364,6 +400,9 @@ bool runLauncher(const std::string &title, Bindings &bindings, const std::filesy
                 return;
             }
             validateDirectory(draft.directory);
+            const int sound = window->get_sound_index();
+            if (sound >= 0 && static_cast<size_t>(sound) < soundDevices.size())
+                draft.soundDevice = soundDevices[sound].id;
             draft.slot = window->get_slot();
             draft.source = window->get_source();
             draft.deadZone = static_cast<int>(window->get_dead_zone());

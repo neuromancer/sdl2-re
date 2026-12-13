@@ -23,6 +23,9 @@ void check(const std::filesystem::path &file)
     require(bindings.assignPad(18, -11), "invert analog axis");
     require(!bindings.assignPad(18, 0) && !bindings.assignPad(0, -10), "reject incompatible control types");
     bindings.directory = std::filesystem::path(u8"Game disc 日本");
+    bindings.mt32Roms = std::filesystem::path(u8"Roland ROMs 日本");
+    bindings.flags["mt32"] = true;
+    bindings.soundDevice = "off";
     bindings.addedInstallations = {bindings.directory, std::filesystem::path(u8"Other demo")};
     bindings.flags["wide"] = true;
     bindings.calibration["virtual"].low[0] = 100;
@@ -32,6 +35,8 @@ void check(const std::filesystem::path &file)
     require(bindings.keys == loaded.keys && bindings.pad == loaded.pad && loaded.directory == bindings.directory &&
         loaded.flags["wide"] && loaded.calibration.at("virtual").low[0] == 100, "round trip preferences");
     require(loaded.addedInstallations == bindings.addedInstallations, "round trip added installations");
+    require(loaded.mt32Roms == bindings.mt32Roms, "round trip MT-32 ROM folder");
+    require(loaded.flags.at("mt32") && loaded.soundDevice == "off", "Roland music with effects off");
     sdl2re::InputState state(loaded);
     std::vector<std::pair<int, bool>> events;
     auto emit = [&](int action, bool down) { events.emplace_back(action, down); };
@@ -67,14 +72,19 @@ void check(const std::filesystem::path &file)
     state.wheel(1, emit);
     require(events == std::vector<std::pair<int,bool>>{{3,true},{3,false}}, "wheel sends a complete press");
     loaded.keys[2].clear();
+    loaded.soundDevice = "digital";
     loaded.save(file);
     auto unbound = defaults;
     unbound.load(file);
+    require(unbound.flags.at("mt32") && unbound.soundDevice == "digital", "change effects while keeping Roland music");
     require(unbound.keys[2].empty() && unbound.keys[0] == defaults.keys[0] && unbound.pad == defaults.pad,
         "empty binding and restored defaults survive replacement");
     key(SDL_SCANCODE_UP, 0, true);
     state.clear();
     require(!state.held(1), "focus loss clears held inputs");
+    defaults.save(file);
+    unbound.load(file);
+    require(unbound.soundDevice.empty(), "profiles without a sound device use the game default");
 }
 }
 

@@ -18,10 +18,14 @@ struct LauncherInstallation {
 // An empty root requests automatic discovery. Return absolute data directories or an empty list.
 using InstallationFinder = std::function<std::vector<LauncherInstallation>(const std::filesystem::path &)>;
 
+// The first device is the default for new profiles or an unrecognized saved ID.
+struct LauncherSoundDevice { std::string_view id, label; };
+
 // Edits a copy and commits it atomically on Start. A validation error keeps
 // the launcher open so the player can choose another installation.
 bool runLauncher(const std::string &title, Bindings &bindings, const std::filesystem::path &file,
                  std::span<const LaunchFlag> flags,
                  const std::function<void(const std::filesystem::path &)> &validateDirectory,
-                 const ArtworkLoader &loadArtwork = {}, const InstallationFinder &findInstallations = {});
+                 const ArtworkLoader &loadArtwork = {}, const InstallationFinder &findInstallations = {},
+                 std::span<const LauncherSoundDevice> soundDevices = {});
 }

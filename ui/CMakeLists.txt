@@ -60,4 +60,8 @@ endfunction()
 
 add_library(sdl2-re-launcher STATIC launcher.cpp)
 target_link_libraries(sdl2-re-launcher PUBLIC sdl2-re-input)
+if(SDL2_RE_MT32)
+    target_compile_definitions(sdl2-re-launcher PRIVATE SDL2_RE_MT32)
+    target_link_libraries(sdl2-re-launcher PRIVATE sdl2-re-mt32)
+endif()
 sdl2_re_target_launcher(sdl2-re-launcher launcher.slint)
